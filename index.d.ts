@@ -163,10 +163,12 @@ export interface Source {
   resolveFolder?(path: string, options?: SignalOption): Promise<string>;
   /** Throws when the category does not exist (Gmail labels); a source where any category works leaves it out. */
   resolveCategory?(name: string, options?: SignalOption): Promise<string>;
+  /** Called by the mailroom's close(), for a source with a connection of its own. */
+  close?(): Promise<void>;
 }
 
 export interface ErrorContext {
-  stage: 'ingest' | 'list' | 'sweep' | 'match' | 'triage' | 'triage-scope' | 'triage-park' | 'deliver' | 'deliver-loop' | 'onDead' | 'orphan' | 'file' | 'file-check' | 'replay' | 'lock' | string;
+  stage: 'ingest' | 'list' | 'sweep' | 'match' | 'triage' | 'triage-scope' | 'triage-park' | 'deliver' | 'deliver-loop' | 'onDead' | 'orphan' | 'file' | 'file-check' | 'replay' | 'lock' | 'close' | string;
   mailbox?: string;
   subscriber?: string;
   mailId?: string;
@@ -401,7 +403,7 @@ export interface GraphSourceOptions extends HttpSourceOptions {
   pageSize?: number;
 }
 
-export interface FullSource extends Required<Omit<Source, 'list' | 'resolveCategory'>> {
+export interface FullSource extends Required<Omit<Source, 'list' | 'resolveCategory' | 'close'>> {
   list(options: ListOptions): Promise<Listing & { through: string | null; more: boolean }>;
 }
 
@@ -425,6 +427,107 @@ export interface GmailSource extends FullSource {
 }
 
 export function gmailSource(options: GmailSourceOptions): GmailSource;
+
+export interface ImapSourceOptions {
+  /** imap.gmail.com, imap.mail.yahoo.com, imap.mail.me.com, or your provider's. TLS only. */
+  host: string;
+  /** Default 993. */
+  port?: number;
+  /** Usually the whole address. */
+  user: string;
+  /** An app password (Gmail, Yahoo, iCloud) or the mailbox password. Give this or getPassword. */
+  password?: string;
+  /** Asked at each login, so the password needs no place in memory or code. */
+  getPassword?(options: { signal: AbortSignal }): Promise<string> | string;
+  /** Only these folder paths and the folders under them (`'Inbox'`, `'Inbox/Bills'`). Default: every folder. Not used on Gmail, which lists All Mail. */
+  folders?: string[] | null;
+  /** Folder paths never listed, besides sent, drafts, junk and trash. Not used on Gmail. */
+  skipFolders?: string[];
+  /** `'text'` (default) or `'html'`, for `body()`. */
+  bodyType?: 'text' | 'html';
+  /** One command's limit, in ms. Default 60 s. */
+  timeoutMs?: number;
+  /** An unused connection logs out after this, in ms. Default 60 s. */
+  idleMs?: number;
+  /** How long folder names are kept before they are read again. Default 15 minutes. */
+  cacheMs?: number;
+  /** Returns the socket (a `net.Socket` or `tls.TLSSocket`) instead of a TLS connection to host and port: for tests and proxies. */
+  connect?: ((to: { host: string; port: number }) => unknown) | null;
+}
+
+export interface ImapSource extends FullSource {
+  resolveCategory(name: string, options?: SignalOption): Promise<string>;
+  /** Logs out now. The mailroom's close() calls it; an idle connection logs out by itself. */
+  close(): Promise<void>;
+}
+
+/** Any mailbox that speaks IMAP, with an app password: no cloud console, no OAuth client. On Gmail it reads All Mail once and files with labels. */
+export function imapSource(options: ImapSourceOptions): ImapSource;
+
+/** What gmailLogin and outlookLogin resolve with; a token file holds it plus `savedAt`. */
+export type MailboxLogin =
+  | { provider: 'gmail'; clientId: string; clientSecret: string; refreshToken: string; scope: string; account: string | null }
+  | { provider: 'outlook'; clientId: string; tenant: string; refreshToken: string; scope: string; account: string | null };
+
+export type SavedLogin = MailboxLogin & { savedAt: string };
+
+export interface GoogleClientJson {
+  installed?: { client_id: string; client_secret: string; [key: string]: unknown };
+  client_id?: string;
+  client_secret?: string;
+  clientId?: string;
+  clientSecret?: string;
+}
+
+export interface GmailLoginOptions {
+  /** The JSON downloaded for a "Desktop app" OAuth client, or { clientId, clientSecret }. */
+  client: GoogleClientJson;
+  /** Default `https://www.googleapis.com/auth/gmail.modify`. */
+  scope?: string;
+  /** Shows the consent URL; prints it by default. */
+  onUrl?: (url: string) => void | Promise<void>;
+  signal?: AbortSignal | null;
+  fetch?: typeof fetch;
+  /** The loopback address Google's redirect comes back to. Default `'127.0.0.1'`. */
+  host?: string;
+  /** The whole login's limit, in ms (0: none). Default 10 minutes. */
+  timeoutMs?: number;
+}
+
+/** One Gmail login in the browser: a redirect to 127.0.0.1 with PKCE and a random state. */
+export function gmailLogin(options: GmailLoginOptions): Promise<Extract<MailboxLogin, { provider: 'gmail' }>>;
+
+export interface DeviceCode { message: string; userCode: string; verificationUri: string; expiresIn: number }
+
+export interface OutlookLoginOptions {
+  /** The Application (client) ID of a registration that allows public client flows. */
+  clientId: string;
+  /** Default `['Mail.ReadWrite', 'offline_access']`; bare Graph names get `https://graph.microsoft.com/`. Must hold offline_access. */
+  scopes?: string[];
+  /** `'consumers'` (default), `'common'`, `'organizations'` or a tenant id. */
+  tenant?: string;
+  /** Shows the code; prints `message` by default. */
+  onCode?: (code: DeviceCode) => void | Promise<void>;
+  signal?: AbortSignal | null;
+  fetch?: typeof fetch;
+  sleep?: (ms: number, signal?: AbortSignal | null) => Promise<void>;
+}
+
+/** One Outlook.com or Microsoft 365 login with a device code. */
+export function outlookLogin(options: OutlookLoginOptions): Promise<Extract<MailboxLogin, { provider: 'outlook' }>>;
+
+/** Writes the login to `file` atomically (mode 0o600 where the system has modes), creating the folder. */
+export function saveToken(file: string, login: MailboxLogin): Promise<SavedLogin>;
+
+export interface TokenFileOptions {
+  fetch?: typeof fetch;
+  now?: () => number;
+  /** One refresh's limit, in ms. Default 60 s. */
+  timeoutMs?: number;
+}
+
+/** The getToken of gmailSource or graphSource, from a file saved by `ai-mailroom login` or saveToken. */
+export function tokenFile(file: string, options?: TokenFileOptions): (options?: { refresh?: boolean; signal?: AbortSignal | null }) => Promise<string>;
 
 export interface MemoryMailInput extends Partial<Omit<ListedMail, 'from' | 'receivedAt'>> {
   id: string;

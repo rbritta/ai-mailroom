@@ -7,6 +7,11 @@ import {
   createMailroom,
   gmailSource,
   graphSource,
+  imapSource,
+  gmailLogin,
+  outlookLogin,
+  saveToken,
+  tokenFile,
   maskText,
   matches,
   memorySource,
@@ -15,7 +20,6 @@ import {
 import type { CatalogEntry, Filing, Listing, Mail, MailboxStatus, Rule, Source, Status, Subscriber, TickResult, Unsorted } from '../../index';
 
 declare const process: { once(event: string, fn: () => void): void; exit(code: number): never; exitCode?: number };
-declare function outlookToken(o: { refresh: boolean }): Promise<string>;
 declare function notify(text: string): void;
 declare function summarize(subject: string, body: string): Promise<string>;
 declare function saveToLedger(mail: Mail, pdf: Uint8Array): Promise<number>;
@@ -25,8 +29,8 @@ declare function meter(emails: number, ms: number, usage: unknown): void;
 async function quickStart(): Promise<void> {
   const room = createMailroom({
     sources: {
-      hotmail: graphSource({ getToken: outlookToken }),
-      gmail: gmailSource({ getToken: googleToken }),
+      gmail: imapSource({ host: 'imap.gmail.com', user: env.GMAIL_ADDRESS || '', password: env.GMAIL_APP_PASSWORD }),
+      hotmail: graphSource({ getToken: tokenFile('./data/outlook-token.json') }),
     },
     store: './data/mailroom.db',
     onDead: ({ subscriber, mail, error }) => notify(`${subscriber} gave up on "${mail && mail.subject}": ${error.message}`),
@@ -172,6 +176,21 @@ async function googleToken({ refresh }: { refresh: boolean }): Promise<string> {
 const gmail = gmailSource({ getToken: googleToken, user: 'me', skipLabels: ['SENT', 'DRAFT'], bodyType: 'text', fileThread: true });
 void gmail.move('18c4', 'Bills', { signal: new AbortController().signal });
 void gmail.resolveCategory('To pay');
+// README: IMAP with an app password
+const yahoo = imapSource({ host: 'imap.mail.yahoo.com', user: 'ana@yahoo.example', password: env.YAHOO_APP_PASSWORD || '', skipFolders: ['Archive'] });
+const icloud = imapSource({ host: 'imap.mail.me.com', user: 'ana@icloud.example', getPassword: async ({ signal }) => { void signal; return 'app-password'; }, folders: ['Inbox'], bodyType: 'html', timeoutMs: 30e3, idleMs: 30e3, cacheMs: 60e3, port: 993 });
+void yahoo.resolveCategory('Paid');
+void icloud.close();
+// README: logging in from code
+async function logIn(): Promise<void> {
+  const g = await gmailLogin({ client: { installed: { client_id: 'id', client_secret: 'secret' } }, onUrl: (url) => console.log(url), timeoutMs: 60e3 });
+  const o = await outlookLogin({ clientId: 'id', scopes: ['Mail.Read', 'offline_access'], tenant: 'consumers', onCode: ({ message }) => console.log(message) });
+  const saved = await saveToken('./data/gmail-token.json', g);
+  console.log(saved.savedAt, o.account, g.account);
+  const viaApi = gmailSource({ getToken: tokenFile('./data/gmail-token.json', { timeoutMs: 30e3 }) });
+  void viaApi;
+}
+void logIn;
 
 // README: a source of your own
 const own: Source = {

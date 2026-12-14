@@ -4,7 +4,8 @@
 /**
  * The catalog and the queue from the command line. Reads and changes only the
  * store: no mailbox, no subscriber code. The read commands open it read-only
- * and never create one.
+ * and never create one. `login` is apart: it needs no store, logs in to one
+ * mailbox once and saves the token file that tokenFile() reads.
  */
 
 // node:sqlite still prints an ExperimentalWarning on every run; a command-line
@@ -16,11 +17,17 @@ process.emitWarning = function (warning, ...rest) {
   return emitWarning.call(process, warning, ...rest);
 };
 
+const fs = require('fs');
 const { openStore, isoDate, lockState, STATUSES } = require('../src/store');
+const { gmailLogin, outlookLogin, saveToken } = require('../src/login');
 
-const HELP = `ai-mailroom - the catalog and the queue of a mailroom store
+const LOGIN_USAGE = `ai-mailroom login gmail --client <client.json> --out <token.json> [--readonly]
+       ai-mailroom login outlook --client-id <id> --out <token.json> [--readonly] [--tenant consumers|common|organizations]`;
+
+const HELP = `ai-mailroom - the catalog and the queue of a mailroom store, and a login for a mailbox
 
 Usage: ai-mailroom <command> --db <file> [options]
+       ${LOGIN_USAGE}
 
 Commands:
   status [--json]                mails, deliveries by subscriber and status, unsorted email, the cursor of
@@ -42,11 +49,20 @@ Commands:
   prune --before <date>          takes out the email received before that date whose deliveries are all
                                  finished, and the unsorted email the triage gave up on
   unlock [--force]               removes the lock of a mailroom that is gone; a live one needs --force
+  login gmail --client <client.json> --out <token.json> [--readonly]
+                                 logs in to Gmail once in the browser (the client is the JSON of a
+                                 "Desktop app" OAuth client) and saves a refresh token to --out
+  login outlook --client-id <id> --out <token.json> [--readonly] [--tenant t]
+                                 logs in to Outlook.com or Hotmail once with a device code (tenant:
+                                 consumers by default, common or organizations) and saves a refresh token
+                                 to --out
 
 Mail ids are "<mailbox>:<id>", as list shows them. The database path can also come from
-AI_MAILROOM_DB. Options take --name value or --name=value.`;
+AI_MAILROOM_DB. Options take --name value or --name=value. login needs no --db; --readonly asks
+gmail.readonly or Mail.Read, enough when nothing is filed. tokenFile('<token.json>') turns the saved
+file into the getToken of gmailSource or graphSource; whoever has the file reads the mailbox.`;
 
-const FLAGS = new Set(['json', 'force', 'filing', 'help']);
+const FLAGS = new Set(['json', 'force', 'filing', 'help', 'readonly']);
 const ALLOWED = {
   status: ['json'],
   list: ['subscriber', 'mailbox', 'text', 'status', 'since', 'until', 'limit', 'offset', 'json'],
@@ -58,6 +74,7 @@ const ALLOWED = {
   forget: [],
   prune: ['before'],
   unlock: ['force'],
+  login: ['client', 'client-id', 'out', 'readonly', 'tenant'],
 };
 const READ_ONLY = new Set(['status', 'list', 'dead', 'unfiled', 'unsorted']);
 
@@ -101,8 +118,9 @@ function run(a) {
   const cmd = a._[0];
   if (!cmd || a.help || cmd === 'help') { console.log(HELP); return 0; }
   if (!ALLOWED[cmd]) { console.error(`ai-mailroom: unknown command "${cmd}"\n\n${HELP}`); return 2; }
-  const bad = Object.keys(a).filter((k) => k !== '_' && k !== 'db' && !ALLOWED[cmd].includes(k));
+  const bad = Object.keys(a).filter((k) => k !== '_' && (k !== 'db' || cmd === 'login') && !ALLOWED[cmd].includes(k));
   if (bad.length) { console.error(`ai-mailroom ${cmd}: unknown option(s) ${bad.map((k) => `--${k}`).join(', ')}; see ai-mailroom --help`); return 2; }
+  if (cmd === 'login') return login(a);
   const file = a.db || process.env.AI_MAILROOM_DB;
   if (!file) { console.error('ai-mailroom: --db <file> is required (or AI_MAILROOM_DB)'); return 2; }
   const since = a.since ? isoDate(a.since, '--since') : null;
@@ -199,15 +217,66 @@ function run(a) {
   }
 }
 
+const GMAIL_SCOPES = { modify: 'https://www.googleapis.com/auth/gmail.modify', readonly: 'https://www.googleapis.com/auth/gmail.readonly' };
+const OUTLOOK_SCOPES = { modify: ['Mail.ReadWrite', 'offline_access'], readonly: ['Mail.Read', 'offline_access'] };
+const TENANT = /^[A-Za-z0-9][A-Za-z0-9.-]*$/;
+
+/** `login gmail|outlook`: one login, its token file, and the line of code that uses it. */
+async function login(a) {
+  const [, provider, extra] = a._;
+  const usage = (why) => { console.error(`ai-mailroom login: ${why}\n\nUsage: ${LOGIN_USAGE}`); return 2; };
+  if (!provider) return usage('which mailbox: gmail or outlook');
+  if (provider !== 'gmail' && provider !== 'outlook') return usage(`"${provider}" is not gmail or outlook`);
+  if (extra) return usage(`"${extra}" is not an option`);
+  if (!a.out) return usage('--out <token.json> is required: the file the refresh token is saved to');
+  const wrong = (provider === 'gmail' ? ['client-id', 'tenant'] : ['client']).filter((k) => a[k] !== undefined);
+  if (wrong.length) return usage(`${wrong.map((k) => `--${k}`).join(', ')} is for login ${provider === 'gmail' ? 'outlook' : 'gmail'}`);
+  const mode = a.readonly ? 'readonly' : 'modify';
+  let got;
+  if (provider === 'gmail') {
+    if (!a.client) return usage('--client <client.json> is required: the JSON downloaded for a "Desktop app" OAuth client');
+    let client;
+    try {
+      client = JSON.parse(fs.readFileSync(a.client, 'utf8'));
+    } catch (e) {
+      // never the parser's message: it would quote the file, which holds the client secret
+      throw new Error(e.code === 'ENOENT' ? `--client: no file at ${a.client}` : e.code ? `--client: cannot read ${a.client} (${e.code})` : `--client: ${a.client} is not JSON`);
+    }
+    got = await gmailLogin({
+      client,
+      scope: GMAIL_SCOPES[mode],
+      onUrl: (url) => console.log('Open this link in a browser logged in to the mailbox (it waits 10 minutes).\n'
+        + 'Google may say it has not verified the app: choose Advanced, then go on.\n\n'
+        + `${url}\n`),
+    });
+  } else {
+    if (!a['client-id']) return usage('--client-id <id> is required: the Application (client) ID of the app registration');
+    const tenant = a.tenant || 'consumers';
+    if (!TENANT.test(tenant)) return usage('--tenant is consumers, common, organizations or a tenant id');
+    got = await outlookLogin({
+      clientId: a['client-id'],
+      scopes: OUTLOOK_SCOPES[mode],
+      tenant,
+      onCode: ({ message }) => console.log(`${message}\nWaiting for the sign-in...`),
+    });
+  }
+  await saveToken(a.out, got);
+  const literal = /['\\]/.test(a.out) ? JSON.stringify(a.out) : `'${a.out}'`;
+  console.log(`${got.account ? `Logged in as ${got.account}` : 'Logged in'}; saved ${a.out}`);
+  console.log(`Use it: ${provider === 'gmail' ? 'gmailSource' : 'graphSource'}({ getToken: tokenFile(${literal}) })`);
+  return 0;
+}
+
 function main(argv) {
+  const fail = (e) => { console.error(`ai-mailroom: ${e.message}`); return 1; };
   try {
-    return run(args(argv));
+    const code = run(args(argv));
+    return typeof code === 'number' ? code : code.catch(fail);
   } catch (e) {
-    console.error(`ai-mailroom: ${e.message}`);
-    return 1;
+    return fail(e);
   }
 }
 
-if (require.main === module) process.exitCode = main(process.argv.slice(2));
+if (require.main === module) Promise.resolve(main(process.argv.slice(2))).then((code) => { process.exitCode = code; });
 
 module.exports = { main };

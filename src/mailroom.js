@@ -486,6 +486,11 @@ function createMailroom(options = {}) {
       closed = true;
       lock.release();
       if (ownsStore) st.close();
+      // A source with a connection of its own (IMAP) logs out.
+      await Promise.all([...boxes.values()].map(async ({ name, source }) => {
+        if (typeof source.close !== 'function') return;
+        try { await source.close(); } catch (e) { report(e, { stage: 'close', mailbox: name }); }
+      }));
     })();
     return closingDone;
   }

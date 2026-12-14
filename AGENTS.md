@@ -29,12 +29,13 @@ the reference for the API and the behavior; this file is what to keep in mind on
 
 ## Changing it
 
-- `npm test` runs everything offline. Tests use `memorySource`, a fake Microsoft Graph, a fake Gmail and
-  SQLite in memory or in temp folders; they never touch a real mailbox and never call a model. `npm run lint`,
+- `npm test` runs everything offline. Tests use `memorySource`, a fake Microsoft Graph, a fake Gmail, a fake
+  IMAP server on 127.0.0.1 and SQLite in memory or in temp folders; they never touch a real mailbox and never call a model. `npm run lint`,
   `npm run test:types` and `npm run check:public` are the other CI checks.
 - Zero runtime dependencies, CommonJS, Node 22.13+. Keep it that way. The model call stays outside: the
-  library takes `ask(system, prompt, { schema, signal })` and never imports an SDK, and the sources take
-  `getToken`: the library logs in nowhere.
+  library takes `ask(system, prompt, { schema, signal })` and never imports an SDK. The API sources take
+  `getToken` and `imapSource` a password or `getPassword`: the mailroom itself logs in nowhere (`src/login.js`
+  is an optional helper the person runs once).
 - Every change gets a line under `Unreleased` in `CHANGELOG.md` (Keep a Changelog); `release.yml` publishes
   the section of a `vX.Y.Z` tag.
 - Everything published is in English and holds only invented names and addresses (`*.example`);
@@ -80,11 +81,15 @@ the reference for the API and the behavior; this file is what to keep in mind on
 | `src/match.js` | The listening rules: `matches`, `checkRule`, the accent-free `norm`. Pure. |
 | `src/triage.js` | `aiTriage`: the masking, the prompt, the batches, the split of a failing batch, the call budget, the reading of the answer. |
 | `src/store.js` | The SQLite catalog, queue, cursors, held email and lock (`node:sqlite`), and its migrations. |
-| `src/sources/http.js` | What the two real sources share: token and refresh, concurrency, retries, time limit, same-origin links, the option check. |
+| `src/sources/imap.js` | IMAP: folders (or Gmail's All Mail and labels), listing by date, ids by Message-ID or X-GM-MSGID, move, keywords. |
+| `src/sources/imap-client.js` | The IMAP client: TLS, LOGIN, one command at a time with literals, the response parser, time limits. |
+| `src/sources/mime.js` | The MIME parser `imapSource` reads whole emails with: parts, transfer encodings, charsets, encoded words. |
+| `src/sources/http.js` | What the two API sources share: token and refresh, concurrency, retries, time limit, same-origin links, the option check. |
 | `src/sources/graph.js` | Microsoft Graph: list, get, body, headers, attachments, folder paths, move, update. |
 | `src/sources/gmail.js` | The Gmail API: the same, with labels as folders. |
 | `src/sources/memory.js` | A mailbox in memory for tests and the demo. |
-| `bin/ai-mailroom.js` | The CLI over a store. |
+| `src/login.js` | The optional logins (Gmail on 127.0.0.1 with PKCE, Outlook with a device code), the token file, and `tokenFile`, the `getToken` from it. |
+| `bin/ai-mailroom.js` | The CLI over a store, and `login`. |
 | `index.d.ts` | The types; `test/types/usage.ts` holds the README's examples against them. |
 | `examples/demo.js` | The offline demo whose output the README shows. |
 | `eval/` | The triage eval: invented labeled email, recordings of a model's answers, the scorer. |

@@ -9,8 +9,8 @@
   hand back a cursor of its own, and the mailroom keep it as it is.
 - **The same email in two mailboxes.** An email forwarded from one mailbox to another is two emails today;
   an option could take the second as the first by its Message-ID.
-- **IMAP source.** Any mailbox with IMAP (Fastmail, a company server), through a small client of its own so
-  the package stays dependency-free, or an adapter for one the app already has.
+- **IMAP: changes, not dates.** `imapSource` searches each folder by date; CONDSTORE (`CHANGEDSINCE`) and
+  IDLE would read only what changed, and IDLE could wake the tick as push does.
 - **Push instead of polling.** Graph change notifications and Gmail watch as an optional trigger for
   `tick()`, with the timer kept as the safety net.
 

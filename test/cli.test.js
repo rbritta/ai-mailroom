@@ -195,3 +195,49 @@ test('unfiled lists email whose filing failed; a stranger\'s control codes print
   }
 });
 
+
+test('login: needs no --db; its argument errors are caught before any login starts', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mailroom-cli-'));
+  try {
+    const out = path.join(dir, 'token.json');
+    assert.match(run(['--help']).stdout, /login gmail --client <client\.json> --out <token\.json> \[--readonly\]/);
+    assert.match(run(['--help']).stdout, /login outlook --client-id <id> --out <token\.json> \[--readonly\] \[--tenant t\]/);
+    const usage = (args, why) => {
+      const r = run(args, {}, dir);
+      assert.equal(r.status, 2, `${args.join(' ')}: ${r.stderr}`);
+      assert.match(r.stderr, why, args.join(' '));
+      assert.match(r.stderr, /Usage: ai-mailroom login gmail --client <client\.json>/, args.join(' '));
+      assert.doesNotMatch(r.stderr, /--db <file> is required/, args.join(' '));
+    };
+    usage(['login'], /which mailbox: gmail or outlook/);
+    usage(['login', 'yahoo', '--out', out], /"yahoo" is not gmail or outlook/);
+    usage(['login', 'gmail', 'extra', '--out', out], /"extra" is not an option/);
+    usage(['login', 'gmail', '--client', 'client.json'], /--out <token\.json> is required/);
+    usage(['login', 'gmail', '--out', out], /--client <client\.json> is required/);
+    usage(['login', 'gmail', '--client', 'client.json', '--client-id', 'app-id', '--out', out], /--client-id is for login outlook/);
+    usage(['login', 'outlook', '--out', out], /--client-id <id> is required/);
+    usage(['login', 'outlook', '--client-id', 'app-id', '--client', 'client.json', '--out', out], /--client is for login gmail/);
+    usage(['login', 'outlook', '--client-id', 'app-id', '--out', out, '--tenant', '../common'], /--tenant is consumers, common, organizations or a tenant id/);
+
+    let r = run(['login', 'gmail', '--client', 'client.json', '--out', out, '--db', 'x.db'], {}, dir);
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /ai-mailroom login: unknown option\(s\) --db/);
+    r = run(['login', 'gmail', '--client', 'client.json', '--out', out, '--json'], {}, dir);
+    assert.match(r.stderr, /unknown option\(s\) --json/);
+
+    r = run(['login', 'gmail', '--client', 'missing.json', '--out', out], {}, dir);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /^ai-mailroom: --client: no file at missing\.json\n$/);
+    fs.writeFileSync(path.join(dir, 'broken.json'), '{"installed": {"client_secret": "client-secret-sauce", ');
+    r = run(['login', 'gmail', '--client', 'broken.json', '--out', out], {}, dir);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /^ai-mailroom: --client: broken\.json is not JSON\n$/);
+    fs.writeFileSync(path.join(dir, 'half.json'), JSON.stringify({ installed: { client_id: 'desktop-client.apps.example' } }));
+    r = run(['login', 'gmail', '--client', 'half.json', '--out', out], {}, dir);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /client has no client_secret/);
+    assert.equal(fs.existsSync(out), false, 'nothing was saved');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

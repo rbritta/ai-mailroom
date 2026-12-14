@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-14
+
+Connecting a mailbox no longer needs a cloud console for most people.
+
+### Added
+
+- `imapSource({ host, user, password })`: any IMAP mailbox with an app password (Gmail, Yahoo, iCloud, Fastmail...), through a client and a MIME parser of its own, still with no dependencies. On Gmail it reads All Mail once, keeps `gmailSource`'s ids and files with labels.
+- `npx ai-mailroom login outlook|gmail`: one login with no dependencies (Outlook.com and Hotmail with a device code, Gmail in the browser with PKCE) that saves a token file, and `tokenFile(file)`, the `getToken` the API sources take from it: the access token is kept until five minutes before it ends, callers share one refresh, and a new refresh token from Microsoft is saved back to the file. `gmailLogin`, `outlookLogin` and `saveToken` do the same from code.
+- A source may have `close()`; the mailroom's `close()` calls it (IMAP logs out).
+
+### Changed
+
+- [Connecting your mailboxes](docs/connect-mailboxes.md) starts with the app password, and uses `ai-mailroom login` instead of a script of your own.
+
 ## [0.2.0] - 2026-12-14
 
 ### Added

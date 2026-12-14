@@ -1,16 +1,45 @@
-# Connecting Outlook.com and Gmail
+# Connecting your mailboxes
 
-**Checked on 2026-12-14, with ai-mailroom 0.1.0.** Microsoft and Google change their consoles often. If a screen looks different, look for the setting names in **bold**: those change less than the menus.
+**Checked on 2026-12-14, with ai-mailroom 0.3.0.** Google, Microsoft, Yahoo and Apple change their settings pages often. If a screen looks different, look for the names in **bold**: those change less than the menus.
 
-ai-mailroom logs in nowhere. Each source calls your `getToken({ refresh })` before every request, and your function returns an access token. It should keep the token until it is about to expire. This page shows how to get that token for a personal mailbox: what to set up in each console once, the first login, and the `getToken` to pass to the source.
+Each mailbox is yours to connect: nobody else's account or app is involved. Start with the easiest way that works for your mailbox:
 
+| Mailbox | Easiest way | What you do once |
+| --- | --- | --- |
+| Gmail, Yahoo, iCloud, Fastmail, AOL, most others | [An app password (IMAP)](#an-app-password-imap) | Create an app password in the account's settings. |
+| Outlook.com, Hotmail | [Microsoft Graph](#outlookcom-and-hotmail-microsoft-graph) | Register an app (no secret), then `npx ai-mailroom login outlook`. |
+| Gmail, with the inbox tabs (Promotions, Social...) | [The Gmail API](#gmail-gmail-api) | A project in Google Cloud, then `npx ai-mailroom login gmail`. |
+
+- [An app password (IMAP)](#an-app-password-imap)
 - [Outlook.com and Hotmail](#outlookcom-and-hotmail-microsoft-graph)
-- [Gmail](#gmail-gmail-api)
+- [Gmail through the Gmail API](#gmail-gmail-api)
 - [When a login stops working](#when-a-login-stops-working)
+
+## An app password (IMAP)
+
+An app password is a second password, made for one program, that you can revoke on its own. Your real password never goes into your code, and no cloud console is needed.
+
+1. **Two-step verification.** Turn it on for the account, if it is not on yet: providers give app passwords only to accounts that have it.
+2. **The app password.**
+   - **Gmail**: [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords). Name it `mailroom` and copy the 16 letters. Google does not offer it to accounts with Advanced Protection, and a work or school account may have it turned off by its admin.
+   - **Yahoo** and **AOL**: **Account security**, then **Generate app password** (or **App passwords**).
+   - **iCloud**: [account.apple.com](https://account.apple.com), **Sign-In and Security**, then **App-Specific Passwords**.
+   - **Fastmail**: **Settings**, **Privacy & Security**, then **App passwords**, with IMAP access.
+3. **The source.** Keep the password out of your code (an environment variable, a file only you can read, your system's credential store):
+
+   ```js
+   const { imapSource } = require('ai-mailroom');
+
+   const gmail = imapSource({ host: 'imap.gmail.com', user: process.env.GMAIL_ADDRESS, password: process.env.GMAIL_APP_PASSWORD });
+   ```
+
+   The hosts: `imap.gmail.com`, `imap.mail.yahoo.com`, `imap.mail.me.com` (iCloud: `user` may need to be the name before the `@`), `imap.fastmail.com`, `imap.aol.com`; any other provider lists its IMAP host in its help pages. `getPassword({ signal })` instead of `password` reads it at each login.
+
+The app password reads and changes the whole mailbox, as your password would: whoever has it can too. Revoke it on the same page when you stop using it.
 
 ## Outlook.com and Hotmail (Microsoft Graph)
 
-You end up with an **Application (client) ID** and no secret. You log in once with a device code, and a token cache file keeps you logged in.
+You end up with an **Application (client) ID** and no secret. You log in once with a device code, and a token file keeps you logged in.
 
 1. **A directory.** Microsoft no longer lets a personal account register an app without a directory (tenant). Create a free Azure account with the same personal account at [portal.azure.com](https://portal.azure.com). It comes with a **Default Directory**. A subscription with a card is not needed for app registrations.
 2. **Register the app.** Go to the [Microsoft Entra admin center](https://entra.microsoft.com), then **App registrations**, then **New registration**.
@@ -24,15 +53,18 @@ You end up with an **Application (client) ID** and no secret. You log in once wi
    - **offline_access**, so the login lasts.
 
    A personal account consents for itself at the first login: no admin consent.
-5. **Log in once** with [MSAL](https://github.com/AzureAD/microsoft-authentication-library-for-js/tree/dev/lib/msal-node):
-   - authority `https://login.microsoftonline.com/consumers`;
-   - a device code;
-   - a cache plugin that writes the token cache to a file only you can read.
+5. **Log in once.**
 
-   On Windows, `@azure/msal-node-extensions` encrypts that file for your user (DPAPI). The code is in the README, under [Sources](../README.md#sources). The device code prints a short code to enter at microsoft.com/link, in a browser logged in to the mailbox.
-6. **getToken.** `acquireTokenSilent` with `forceRefresh: refresh` (also in the README). MSAL keeps the access token and renews it from the cache.
+   ```sh
+   npx ai-mailroom login outlook --client-id <Application (client) ID> --out outlook-token.json
+   ```
+
+   It prints a short code to enter at microsoft.com/link, in a browser logged in to the mailbox, and saves the refresh token to `outlook-token.json`, readable only by you. `--readonly` asks for `Mail.Read`.
+6. **getToken.** `graphSource({ getToken: tokenFile('outlook-token.json') })`. Microsoft sends a new refresh token with refreshes and `tokenFile` saves it back, so the file must stay writable. With MSAL instead, see [Sources](../README.md#sources) in the README.
 
 ## Gmail (Gmail API)
+
+For Gmail, [an app password](#an-app-password-imap) is enough unless you need the inbox tabs (`Inbox/Promotions`, `Inbox/Social`...), which IMAP does not show. The Gmail API needs a project of your own in Google Cloud, because an unverified app is limited to 100 users: nobody can share one with you.
 
 You end up with a **client ID** and a **client secret** for a desktop app, and a **refresh token** from one login in the browser. For a desktop app the client secret is not a real secret, but keep both files private: whoever has the refresh token reads the mailbox.
 
@@ -49,87 +81,22 @@ You end up with a **client ID** and a **client secret** for a desktop app, and a
    - A personal app may stay unverified. Gmail scopes are restricted, so the login shows a "Google hasn't verified this app" warning (choose **Advanced**, then go on), and the app is limited to 100 users.
    - A token got while the app was in Testing keeps its 7 days: log in again after publishing. People report that the change can take a few hours to reach the consent screen.
 5. **The client.** Under [Clients](https://console.cloud.google.com/auth/clients), choose **Create client**, set **Application type** to **Desktop app**, create it and **Download JSON**. Save it where only you can read it.
-6. **Log in once.** The script below has no dependencies. It opens a port on 127.0.0.1 for Google to send the login back to, with PKCE. It asks for `gmail.modify`, or `gmail.readonly` if the mailroom files nothing, and saves the refresh token.
+6. **Log in once.**
 
    ```sh
-   node gmail-login.js client.json gmail-token.json
+   npx ai-mailroom login gmail --client client.json --out gmail-token.json
    ```
 
-   ```js
-   // gmail-login.js: one login in the browser; saves the refresh token
-   const http = require('http');
-   const crypto = require('crypto');
-   const fs = require('fs');
-
-   const [clientFile, tokenFile] = process.argv.slice(2);
-   const { installed: client } = JSON.parse(fs.readFileSync(clientFile, 'utf8'));
-   const scope = 'https://www.googleapis.com/auth/gmail.modify';
-   const verifier = crypto.randomBytes(32).toString('base64url');
-   const state = crypto.randomBytes(16).toString('hex');
-   let redirect;
-
-   const server = http.createServer(async (req, res) => {
-     const url = new URL(req.url, 'http://127.0.0.1');
-     if (url.pathname !== '/' || url.searchParams.get('state') !== state) return res.writeHead(404).end();
-     const code = url.searchParams.get('code');
-     if (!code) { res.end(`Not logged in: ${url.searchParams.get('error')}`); return server.close(); }
-     const r = await fetch('https://oauth2.googleapis.com/token', {
-       method: 'POST',
-       body: new URLSearchParams({
-         code, code_verifier: verifier, redirect_uri: redirect, grant_type: 'authorization_code',
-         client_id: client.client_id, client_secret: client.client_secret,
-       }),
-     });
-     const got = await r.json();
-     if (!got.refresh_token) { res.end('No refresh token: see the console.'); console.error(got); return server.close(); }
-     fs.writeFileSync(tokenFile, JSON.stringify({ refresh_token: got.refresh_token, scope: got.scope }), { mode: 0o600 });
-     res.end('Logged in: you can close this tab.');
-     console.log(`saved ${tokenFile}`);
-     server.close();
-   });
-
-   server.listen(0, '127.0.0.1', () => {
-     redirect = `http://127.0.0.1:${server.address().port}`;
-     const auth = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-     auth.search = new URLSearchParams({
-       client_id: client.client_id, redirect_uri: redirect, response_type: 'code', scope, state,
-       access_type: 'offline', prompt: 'consent',
-       code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
-     });
-     console.log(`Open this in a browser logged in to the mailbox:\n${auth}`);
-   });
-   ```
-
-7. **getToken.** No library needed. An access token lasts about an hour, so keep it until a few minutes before it ends:
-
-   ```js
-   const { installed: client } = JSON.parse(fs.readFileSync('client.json', 'utf8'));
-   const { refresh_token } = JSON.parse(fs.readFileSync('gmail-token.json', 'utf8'));
-   let cached = null;
-
-   async function googleToken({ refresh, signal } = {}) {
-     if (!refresh && cached && cached.until > Date.now()) return cached.token;
-     const r = await fetch('https://oauth2.googleapis.com/token', {
-       method: 'POST',
-       signal,
-       body: new URLSearchParams({ client_id: client.client_id, client_secret: client.client_secret, refresh_token, grant_type: 'refresh_token' }),
-     });
-     const got = await r.json();
-     if (!r.ok || !got.access_token) throw new Error(`Gmail token: ${got.error_description || got.error || r.status}`);
-     cached = { token: got.access_token, until: Date.now() + (got.expires_in - 300) * 1000 };
-     return cached.token;
-   }
-
-   const gmail = gmailSource({ getToken: googleToken });
-   ```
-
-   With [google-auth-library](https://github.com/googleapis/google-auth-library-nodejs) instead, see [Sources](../README.md#sources) in the README.
+   It prints a link to open in a browser logged in to the mailbox, takes Google's answer on a port of 127.0.0.1 (PKCE) and saves the refresh token with the client ID and secret, readable only by you. `--readonly` asks for `gmail.readonly`.
+7. **getToken.** `gmailSource({ getToken: tokenFile('gmail-token.json') })`. With google-auth-library instead, see [Sources](../README.md#sources) in the README.
 
 ## When a login stops working
 
-The source's error says `getToken` failed, or Graph or Gmail answers 401 even after a fresh token.
+The source's error says `getToken` failed, or Graph or Gmail answers 401 even after a fresh token, or the IMAP server refuses the login.
 
-- **Outlook.com**: the refresh token ends after 90 days without use, when the password changes, or when the app's access is removed at account.live.com/consent/Manage. Log in again with the device code.
-- **Gmail**: the refresh token ends after 7 days while the app is in Testing; after 6 months without use; when the password changes (with the Gmail scopes); when the access is removed at myaccount.google.com/connections; or once an account has more than 100 refresh tokens for the same client (the oldest goes). Run the login script again.
+- **An app password**: it stops when it is revoked, and on most providers when the account's password changes. Create a new one.
 
-In both cases, a mailbox that fails is reported on each tick (`onError`, stage `list`), and the other mailboxes go on.
+- **Outlook.com**: the refresh token ends after 90 days without use, when the password changes, or when the app's access is removed at account.live.com/consent/Manage. Run `npx ai-mailroom login outlook` again with the same `--out`.
+- **Gmail**: the refresh token ends after 7 days while the app is in Testing; after 6 months without use; when the password changes (with the Gmail scopes); when the access is removed at myaccount.google.com/connections; or once an account has more than 100 refresh tokens for the same client (the oldest goes). Run `npx ai-mailroom login gmail` again with the same `--out`.
+
+A running mailroom picks up a new token file without a restart. A mailbox that fails is reported on each tick (`onError`, stage `list`), and the other mailboxes go on.

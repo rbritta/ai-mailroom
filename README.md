@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/rbritta/ai-mailroom/actions/workflows/ci.yml/badge.svg)](https://github.com/rbritta/ai-mailroom/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/rbritta/ai-mailroom)](https://github.com/rbritta/ai-mailroom/releases) [![License: MIT](https://img.shields.io/github/license/rbritta/ai-mailroom)](LICENSE)
 
-Several scripts polling the same mailboxes, each for its own email, is wasteful and fragile. ai-mailroom reads your mailboxes once (Outlook/Hotmail and Gmail, together if you like) and puts the email into one queue; each script becomes a handler that subscribes to what it wants, by rule or in plain words for a small model. Every email comes with retries, says which mailbox it came from, is logged with where its information went, and is filed when every subscriber is done. One SQLite file, zero dependencies.
+Several scripts polling the same mailboxes, each for its own email, is wasteful and fragile. ai-mailroom reads your mailboxes once (Gmail, Outlook/Hotmail, Yahoo, iCloud or any IMAP server, together if you like) and puts the email into one queue; each script becomes a handler that subscribes to what it wants, by rule or in plain words for a small model. Every email comes with retries, says which mailbox it came from, is logged with where its information went, and is filed when every subscriber is done. One SQLite file, zero dependencies.
 
-[Try it](#try-it) · [Install](#install) · [Quick start](#quick-start) · [When to use it](#when-to-use-it) · [Moving your scripts in](#moving-your-scripts-in) · [How it works](#how-it-works) · [Listening rules](#listening-rules) · [AI triage](#ai-triage) · [Handlers](#handlers) · [Filing](#filing) · [The catalog and the queue](#the-catalog-and-the-queue) · [Sources](#sources) · [Connecting Outlook.com and Gmail](docs/connect-mailboxes.md) · [API](#api) · [CLI](#cli) · [Limits](#limits) · [For AI agents](AGENTS.md) · [Roadmap](TODO.md)
+[Try it](#try-it) · [Install](#install) · [Quick start](#quick-start) · [When to use it](#when-to-use-it) · [Moving your scripts in](#moving-your-scripts-in) · [How it works](#how-it-works) · [Listening rules](#listening-rules) · [AI triage](#ai-triage) · [Handlers](#handlers) · [Filing](#filing) · [The catalog and the queue](#the-catalog-and-the-queue) · [Sources](#sources) · [Connecting your mailboxes](docs/connect-mailboxes.md) · [API](#api) · [CLI](#cli) · [Limits](#limits) · [For AI agents](AGENTS.md) · [Roadmap](TODO.md)
 
 ## What it does
 
@@ -48,18 +48,20 @@ the mailboxes
 Node 22.13 or later (for `node:sqlite` without a flag). No runtime dependencies; pin a release tag or a commit for repeatable installs.
 
 ```sh
-npm install github:rbritta/ai-mailroom#v0.2.0
+npm install github:rbritta/ai-mailroom#v0.3.0
 ```
 
 ## Quick start
 
 ```js
-const { createMailroom, graphSource, gmailSource } = require('ai-mailroom');
+const { createMailroom, imapSource, graphSource, tokenFile } = require('ai-mailroom');
 
 const room = createMailroom({
   sources: {
-    hotmail: graphSource({ getToken: outlookToken }),   // Mail.ReadWrite; see Sources for MSAL
-    gmail: gmailSource({ getToken: googleToken }),      // gmail.modify
+    // an app password: one page in your Google account (see Sources)
+    gmail: imapSource({ host: 'imap.gmail.com', user: process.env.GMAIL_ADDRESS, password: process.env.GMAIL_APP_PASSWORD }),
+    // Outlook.com has no app passwords: log in once with `npx ai-mailroom login outlook`
+    hotmail: graphSource({ getToken: tokenFile('./data/outlook-token.json') }),
   },
   store: './data/mailroom.db',
   onDead: ({ subscriber, mail, error }) => notify(`${subscriber} gave up on "${mail && mail.subject}": ${error.message}`),   // your own alert
@@ -294,9 +296,32 @@ Newest first. `text` finds each of its words in the sender, the subject, the pre
 
 A source is an object with `list({ since, limit, signal, known })` and, as needed, `get(id)`, `body(id)`, `headers(id)`, `attachments(id)`, `move(id, folderPath)`, `update(id, { categories, read })`, `resolveFolder(path)` and `resolveCategory(name)`; each also gets `{ signal }`, aborted when the mailroom closes. `list` returns the headers in the shape above (without the functions and the mailbox), oldest first, either as an array or as `{ mails, through, more, skipped }`: `through` is the time of the last email it looked at, skipped ones included, so the cursor can move past a run of email nobody can see; `more` says it stopped before the end (without it, a full page means more); `skipped` names email it gave up reading, reported once. `known(id)` is true for an email the mailroom has already seen, which a source may skip reading. Dates may be in any offset; the mailroom keeps them in UTC.
 
-**Setting up the login**, step by step for both consoles (the app registration, the first login and a `getToken` for each), is in [Connecting Outlook.com and Gmail](docs/connect-mailboxes.md), checked on 2026-12-14.
+**Which source.** For Gmail, Yahoo, iCloud and most other mailboxes, `imapSource` with an app password: one page in the account's settings, nothing else. Outlook.com and Hotmail need `graphSource` and one login. `gmailSource` (the Gmail API) needs a project in Google Cloud: take it only for what IMAP lacks, Gmail's inbox tabs. [Connecting your mailboxes](docs/connect-mailboxes.md) walks through each, step by step, checked on 2026-12-14.
 
-The two real sources share how they talk to their API: at most `maxConcurrent` (4) requests at a time; 429 and 5xx wait for `Retry-After`, up to `maxRetryWaitMs` (10 minutes), and a longer wait fails the call, to be tried on the next tick; each request gives up after `timeoutMs` (60 s), counted once it leaves, and a `getToken` that hangs is cut the same way; after a 401 the token is asked again with `refresh: true`; links are followed only on the API's own host, so the token is never sent elsewhere; `bodyType` is `'text'` (default) or `'html'`; `fetch` and `baseUrl` are there for tests. ai-mailroom logs in nowhere: `getToken({ refresh })` returns an access token you got your way.
+**`imapSource(options)`**: any mailbox that speaks IMAP, with an app password. The easiest way in: no cloud console, no OAuth client, nothing to install.
+
+```js
+const { imapSource } = require('ai-mailroom');
+
+const gmail = imapSource({ host: 'imap.gmail.com', user: process.env.GMAIL_ADDRESS, password: process.env.GMAIL_APP_PASSWORD });
+```
+
+| Mailbox | `host` | The password |
+| --- | --- | --- |
+| Gmail | `imap.gmail.com` | An app password: turn on 2-Step Verification, then [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords). |
+| Yahoo | `imap.mail.yahoo.com` | An app password: Account security, "Generate app password". |
+| iCloud | `imap.mail.me.com` | An app-specific password: [account.apple.com](https://account.apple.com), Sign-In and Security. `user` may need to be the name before the `@`. |
+| Fastmail | `imap.fastmail.com` | An app password: Settings, Privacy & Security. |
+| AOL | `imap.aol.com` | An app password: Account security. |
+| Outlook.com, Hotmail | | Microsoft turned IMAP passwords off in September 2024: use `graphSource`. |
+| Anything else | your provider's IMAP host | Its app password, or the mailbox password where it still takes one. |
+
+- `user` is usually the whole address. `password`, or `getPassword({ signal })`, asked at each login, so the password needs no place in your code. TLS on port 993 (`port`) only; a server that refuses the login is reported with a reminder to use an app password.
+- **Gmail** (a server that speaks Gmail's IMAP extension) is read once, through All Mail, never folder by folder. Ids are the same as `gmailSource`'s, so a mailbox can move from one source to the other and keep its email. The folder is `Inbox`, else the email's first label, else `Archive`; sent email and drafts are skipped unless they are in the inbox; filing into a folder adds that label and takes the email out of the inbox; categories are labels.
+- **Any other server**: every folder is read but sent, drafts, junk and trash (as the server marks them) and `skipFolders`; `folders: ['Inbox']` reads only those (and what is under them). Ids are the email's Message-ID, so an email keeps its id when it is moved, and one in two folders is listed once; an email without one gets an id from its folder and number. Filing uses MOVE, or copies the email and expunges that one email (UIDPLUS); a server with neither refuses to move. Categories are IMAP keywords (letters, digits, `_`, `.` and `-`), where the server keeps them.
+- One connection, one command at a time, each cut after `timeoutMs` (60 s). It logs out after `idleMs` (60 s) unused and when the mailroom closes, and logs in again when needed. The preview is the start of the text, read with the headers; `body()` and `attachments()` read the whole email once and parse it here (MIME, encodings, charsets), without a library.
+
+The two API sources below share how they talk to their API: at most `maxConcurrent` (4) requests at a time; 429 and 5xx wait for `Retry-After`, up to `maxRetryWaitMs` (10 minutes), and a longer wait fails the call, to be tried on the next tick; each request gives up after `timeoutMs` (60 s), counted once it leaves, and a `getToken` that hangs is cut the same way; after a 401 the token is asked again with `refresh: true`; links are followed only on the API's own host, so the token is never sent elsewhere; `bodyType` is `'text'` (default) or `'html'`; `fetch` and `baseUrl` are there for tests. `getToken({ refresh })` returns an access token: from `tokenFile` (below), or got your way.
 
 **`graphSource(options)`**: Outlook.com, Hotmail and Microsoft 365 through Microsoft Graph.
 
@@ -304,7 +329,7 @@ The two real sources share how they talk to their API: at most `maxConcurrent` (
 - Ids are immutable, so an email keeps its id when it is moved. Folder paths read `Inbox/Bills`, and are read again every `cacheMs` (15 minutes), so a renamed folder shows its new name.
 - `skipFolders`: sent items, drafts, deleted items, junk and the outbox by default. It takes well-known names (`sentitems`) and paths as `list` shows them (`'Inbox/Newsletters'`, with everything under it).
 
-With [MSAL](https://github.com/AzureAD/microsoft-authentication-library-for-js/tree/dev/lib/msal-node) and a personal account: register an app (public client, "personal Microsoft accounts"), log in once with a device code, and keep the token cache in a file of your own.
+With [MSAL](https://github.com/AzureAD/microsoft-authentication-library-for-js/tree/dev/lib/msal-node) instead of `ai-mailroom login`, and a personal account: register an app (public client, "personal Microsoft accounts"), log in once with a device code, and keep the token cache in a file of your own.
 
 ```js
 const msal = require('@azure/msal-node');
@@ -334,7 +359,7 @@ async function outlookToken({ refresh }) {
 - Listing reads each new email's headers, one request each; email the mailroom has seen is not read again. An email that fails to read stops the listing there (what came before it is kept), and after three failures in a row it is skipped and reported.
 - Gmail shows a conversation in the inbox while any of its emails is there. `fileThread: true` files the whole conversation, so it leaves the inbox; by default only the email itself is filed.
 
-With [google-auth-library](https://github.com/googleapis/google-auth-library-nodejs): create an OAuth client (desktop app) in Google Cloud, get a refresh token once, and keep it private. An OAuth app left in "Testing" gets refresh tokens that end after 7 days: set it to "In production" (a personal app may stay unverified).
+With [google-auth-library](https://github.com/googleapis/google-auth-library-nodejs) instead of `ai-mailroom login`: create an OAuth client (desktop app) in Google Cloud, get a refresh token once, and keep it private. An OAuth app left in "Testing" gets refresh tokens that end after 7 days: set it to "In production" (a personal app may stay unverified).
 
 ```js
 const { OAuth2Client } = require('google-auth-library');
@@ -349,6 +374,28 @@ async function googleToken({ refresh }) {
   return token;
 }
 ```
+
+**Logging in to an API source.** The mailroom logs in nowhere, but the package has an optional login with no dependencies for a person's own mailbox: one command, run once, saves a token file, and `tokenFile(file)` turns it into the source's `getToken`.
+
+```sh
+npx ai-mailroom login outlook --client-id <application-id> --out data/outlook-token.json
+npx ai-mailroom login gmail --client client.json --out data/gmail-token.json
+```
+
+```js
+const { gmailSource, graphSource, tokenFile } = require('ai-mailroom');
+
+const sources = {
+  hotmail: graphSource({ getToken: tokenFile('data/outlook-token.json') }),
+  gmail: gmailSource({ getToken: tokenFile('data/gmail-token.json') }),
+};
+```
+
+- `login outlook` prints a code to enter at microsoft.com/link (a device code: the app registration allows public client flows and has no secret). It asks for `Mail.ReadWrite` and `offline_access` (`--readonly`: `Mail.Read`); `--tenant` is `consumers` (the default), `common` or `organizations`.
+- `login gmail` prints a link to open, takes Google's redirect on a port of 127.0.0.1 (PKCE, a random state) and waits up to 10 minutes. `--client` is the JSON downloaded for a "Desktop app" OAuth client. It asks for `gmail.modify` (`--readonly`: `gmail.readonly`).
+- The token file holds the refresh token (and, for Gmail, the client secret): whoever has it reads the mailbox. It is written atomically and is readable only by its owner where the system has file modes. Keep it out of git.
+- `tokenFile(file, { timeoutMs })` keeps the access token until five minutes before it ends, gets a new one on `refresh: true`, shares one refresh among callers and saves the new refresh token Microsoft may send. A refused refresh token fails naming the `login` command to run again; the file is read again after a failure, so a new login takes effect without a restart.
+- From code: `gmailLogin({ client, scope, onUrl, signal })`, `outlookLogin({ clientId, scopes, tenant, onCode, signal })` and `saveToken(file, login)`.
 
 **`memorySource(mails)`**: a mailbox in memory for tests and demos; `add(mail)` puts one in, and moves and updates are recorded on the mail.
 
@@ -368,6 +415,8 @@ async function googleToken({ refresh }) {
 | `matches(rule, mail)`, `checkRule(rule, where)` | The listening rules on their own. |
 | `aiTriage({ ask, batchSize, previewChars, mask, timeoutMs, onCall })`, `answerSchema(names)`, `maskText(text, mask)` | See [AI triage](#ai-triage). |
 | `openStore(file, { readOnly, mustExist })` | The store on its own: what the CLI uses. |
+| `imapSource`, `graphSource`, `gmailSource`, `memorySource` | See [Sources](#sources). |
+| `gmailLogin(options)`, `outlookLogin(options)`, `saveToken(file, login)`, `tokenFile(file, options)` | The optional login for a person's own mailbox, and the `getToken` from its file. See [Sources](#sources). |
 
 Types are in [`index.d.ts`](index.d.ts).
 
@@ -384,16 +433,18 @@ npx ai-mailroom dismiss <mail-id> <subscriber>
 npx ai-mailroom forget <mail-id>
 npx ai-mailroom prune --before 2026-06-01
 npx ai-mailroom unlock                            # --force for a lock whose owner still looks alive
+npx ai-mailroom login outlook --client-id <id> --out outlook-token.json   # once; --readonly, --tenant
+npx ai-mailroom login gmail --client client.json --out gmail-token.json   # once; --readonly
 ```
 
-`npx` runs the one in your project's `node_modules`. `--db` or `AI_MAILROOM_DB`; `--json` on `status`, `list`, `dead`, `unfiled` and `unsorted`; `list`, `dead` and `unfiled` also take `--until` and `--offset`. Every command refuses an option it does not take. The CLI reads and changes the store only: no mailbox, no subscriber code, and it never creates a store. A `retry` from the CLI runs on the mailroom's next tick.
+`npx` runs the one in your project's `node_modules`. `--db` or `AI_MAILROOM_DB`; `--json` on `status`, `list`, `dead`, `unfiled` and `unsorted`; `list`, `dead` and `unfiled` also take `--until` and `--offset`. Every command refuses an option it does not take. Apart from `login`, which needs no `--db` and writes only its `--out` file, the CLI reads and changes the store only: no mailbox, no subscriber code, and it never creates a store. A `retry` from the CLI runs on the mailroom's next tick.
 
 ## Limits
 
 - **Email moved into a folder the mailroom reads, after it arrived, is not read.** If the junk filter takes a bill, moving it back to the Inbox does not make it new (the cursor is the time an email arrived): run `room.replay(name, { since })` for the subscriber that wanted it.
 - **Each tick lists by arrival time across the mailbox**, not by a change feed (Graph's delta query, Gmail's history); a mailbox that receives thousands of emails a day reads them all. Change feeds are on the [roadmap](TODO.md).
 - **An email in two mailboxes** (forwarded from one to the other) is two emails to the mailroom.
-- Microsoft Graph and Gmail are the real sources for now; IMAP is on the roadmap.
+- IMAP reads by date, not by a change feed (CONDSTORE, IDLE), and it cannot see Gmail's inbox tabs (`Inbox/Promotions`...): `gmailSource` can.
 - One mailroom per store, in one process.
 - Node 22 and 24 print an `ExperimentalWarning` the first time `node:sqlite` loads; the warning is Node's, and the CLI hides it.
 - The library calls no model and sends nothing anywhere except what your sources and your `ask` do.
