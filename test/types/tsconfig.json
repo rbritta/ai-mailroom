@@ -1,0 +1,12 @@
+{
+  // Type-checks usage.ts against index.d.ts: `npm run test:types`. Nothing is emitted or run.
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "module": "nodenext",
+    "target": "es2022",
+    "lib": ["es2022", "dom"],
+    "types": []
+  },
+  "files": ["usage.ts"]
+}

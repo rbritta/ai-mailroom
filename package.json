@@ -1,0 +1,59 @@
+{
+  "name": "ai-mailroom",
+  "version": "0.1.0",
+  "description": "One reader for your mailboxes (Outlook and Gmail), one queue, many subscribers: rules and an optional AI triage decide who gets each email.",
+  "keywords": [
+    "email",
+    "mailbox",
+    "queue",
+    "subscribers",
+    "triage",
+    "ai",
+    "llm",
+    "microsoft-graph",
+    "gmail",
+    "outlook",
+    "sqlite",
+    "no-dependencies"
+  ],
+  "homepage": "https://github.com/rbritta/ai-mailroom",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rbritta/ai-mailroom.git"
+  },
+  "bugs": "https://github.com/rbritta/ai-mailroom/issues",
+  "license": "MIT",
+  "author": "rbritta",
+  "type": "commonjs",
+  "main": "./src/index.js",
+  "types": "./index.d.ts",
+  "bin": {
+    "ai-mailroom": "bin/ai-mailroom.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./src/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "bin",
+    "src",
+    "index.d.ts",
+    "AGENTS.md",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-coverage-include=\"bin/**\" \"test/*.test.js\"",
+    "test:types": "npx --yes -p typescript@7.0.2 tsc -p test/types",
+    "lint": "npx --yes eslint@10.17.0 .",
+    "check:public": "node scripts/check-public.mjs",
+    "demo": "node examples/demo.js",
+    "eval": "node eval/run.js"
+  }
+}

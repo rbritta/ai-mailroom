@@ -1,0 +1,53 @@
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    name: test (${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        # 22.13.0 is the oldest Node the package says it runs on
+        node: ['22.13.0', 22, 24]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # the publication guard reads every commit message
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Tests, with a coverage summary
+        run: npm run test:coverage
+      - name: Publication guard (English only, no personal data)
+        run: npm run check:public
+      - name: The demo runs (the tests hold its output to the README)
+        run: node examples/demo.js
+      - name: The triage eval replays its recordings and matches the README
+        run: node eval/run.js --check
+  types:
+    name: types (index.d.ts against the README's examples)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm run test:types
+  lint:
+    name: lint (ESLint's recommended rules)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm run lint

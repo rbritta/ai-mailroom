@@ -1,0 +1,11 @@
+node_modules/
+*.log
+*.tgz
+*.db
+*.db-wal
+*.db-shm
+.DS_Store
+# a private word list for scripts/check-public.mjs, never published
+.local/
+# the eval records with an exact SDK version; its lockfile stays local
+eval/package-lock.json
