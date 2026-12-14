@@ -1,6 +1,6 @@
 {
   "name": "ai-mailroom",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "One reader for your mailboxes (Outlook and Gmail), one queue, many subscribers: rules and an optional AI triage decide who gets each email.",
   "keywords": [
     "email",

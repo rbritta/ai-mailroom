@@ -48,7 +48,7 @@ the mailboxes
 Node 22.13 or later (for `node:sqlite` without a flag). No runtime dependencies; pin a release tag or a commit for repeatable installs.
 
 ```sh
-npm install github:rbritta/ai-mailroom#v0.1.0
+npm install github:rbritta/ai-mailroom#v0.2.0
 ```
 
 ## Quick start
