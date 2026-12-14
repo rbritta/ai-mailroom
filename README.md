@@ -4,7 +4,7 @@
 
 Several scripts polling the same mailboxes, each for its own email, is wasteful and fragile. ai-mailroom reads your mailboxes once (Outlook/Hotmail and Gmail, together if you like) and puts the email into one queue; each script becomes a handler that subscribes to what it wants, by rule or in plain words for a small model. Every email comes with retries, says which mailbox it came from, is logged with where its information went, and is filed when every subscriber is done. One SQLite file, zero dependencies.
 
-[Try it](#try-it) · [Install](#install) · [Quick start](#quick-start) · [When to use it](#when-to-use-it) · [Moving your scripts in](#moving-your-scripts-in) · [How it works](#how-it-works) · [Listening rules](#listening-rules) · [AI triage](#ai-triage) · [Handlers](#handlers) · [Filing](#filing) · [The catalog and the queue](#the-catalog-and-the-queue) · [Sources](#sources) · [API](#api) · [CLI](#cli) · [Limits](#limits) · [For AI agents](AGENTS.md) · [Roadmap](TODO.md)
+[Try it](#try-it) · [Install](#install) · [Quick start](#quick-start) · [When to use it](#when-to-use-it) · [Moving your scripts in](#moving-your-scripts-in) · [How it works](#how-it-works) · [Listening rules](#listening-rules) · [AI triage](#ai-triage) · [Handlers](#handlers) · [Filing](#filing) · [The catalog and the queue](#the-catalog-and-the-queue) · [Sources](#sources) · [Connecting Outlook.com and Gmail](docs/connect-mailboxes.md) · [API](#api) · [CLI](#cli) · [Limits](#limits) · [For AI agents](AGENTS.md) · [Roadmap](TODO.md)
 
 ## What it does
 
@@ -291,6 +291,8 @@ Newest first. `text` finds each of its words in the sender, the subject, the pre
 ## Sources
 
 A source is an object with `list({ since, limit, signal, known })` and, as needed, `get(id)`, `body(id)`, `headers(id)`, `attachments(id)`, `move(id, folderPath)`, `update(id, { categories, read })`, `resolveFolder(path)` and `resolveCategory(name)`; each also gets `{ signal }`, aborted when the mailroom closes. `list` returns the headers in the shape above (without the functions and the mailbox), oldest first, either as an array or as `{ mails, through, more, skipped }`: `through` is the time of the last email it looked at, skipped ones included, so the cursor can move past a run of email nobody can see; `more` says it stopped before the end (without it, a full page means more); `skipped` names email it gave up reading, reported once. `known(id)` is true for an email the mailroom has already seen, which a source may skip reading. Dates may be in any offset; the mailroom keeps them in UTC.
+
+**Setting up the login**, step by step for both consoles (the app registration, the first login and a `getToken` for each), is in [Connecting Outlook.com and Gmail](docs/connect-mailboxes.md), checked on 2026-12-14.
 
 The two real sources share how they talk to their API: at most `maxConcurrent` (4) requests at a time; 429 and 5xx wait for `Retry-After`, up to `maxRetryWaitMs` (10 minutes), and a longer wait fails the call, to be tried on the next tick; each request gives up after `timeoutMs` (60 s), counted once it leaves, and a `getToken` that hangs is cut the same way; after a 401 the token is asked again with `refresh: true`; links are followed only on the API's own host, so the token is never sent elsewhere; `bodyType` is `'text'` (default) or `'html'`; `fetch` and `baseUrl` are there for tests. ai-mailroom logs in nowhere: `getToken({ refresh })` returns an access token you got your way.
 
