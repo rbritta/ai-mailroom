@@ -99,8 +99,11 @@ export interface RuleFields {
   not?: Rule;
 }
 
-/** What a handler returns: where the information went, and a filing for this email. A string is `where`. */
-export type HandlerResult = void | null | undefined | string | { where?: string | null; file?: Filing };
+/**
+ * What a handler returns: where the information went, and a filing for this email. A string is `where`.
+ * `later` hands the same email to this subscriber again at that time, without counting an attempt.
+ */
+export type HandlerResult = void | null | undefined | string | { where?: string | null; file?: Filing; later?: Date | string | number | null };
 
 export interface Subscriber {
   name: string;

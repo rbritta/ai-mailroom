@@ -240,7 +240,9 @@ room.subscribe({ name: 'bills', interest: 'Bills to pay: an amount owed with a d
 }
 ```
 
-It returns `{ where, file }` (both optional), a string (taken as `where`) or nothing. `where` is where the information went, shown and searched in the catalog; `file` overrides the subscriber's filing for this email (so a subscriber can file by `mail.mailbox`). A field the mailroom does not read is reported once.
+It returns `{ where, file, later }` (all optional), a string (taken as `where`) or nothing. `where` is where the information went, shown and searched in the catalog; `file` overrides the subscriber's filing for this email (so a subscriber can file by `mail.mailbox`). A field the mailroom does not read is reported once.
+
+- **Not yet**: `later` (a Date, an ISO time or epoch ms) hands the same email to the same subscriber again at that time, without spending an attempt, for a receipt that may already be in the books in an hour or a bill whose payment has not shown up. Until then the delivery is pending, with its `where`, and its email is not filed. A time already past means a second from now; a value that is not a time fails the delivery. The handler decides when to stop asking, for instance by `mail.receivedAt`.
 
 - **Failures are retried**: by default after 1 minute, 10 minutes and an hour (`retry.delays`), then the delivery is dead, `onDead` is called once, and the email stays unfiled until it is retried or dismissed. While `start`ed, a retry due before the next tick runs on time.
 - **Timeouts**: a handler that runs past `timeoutMs` (15 minutes, per mailroom or per subscriber; `0` for none) fails and its `signal` is aborted. The same email is not handed to that subscriber again until the abandoned call settles.

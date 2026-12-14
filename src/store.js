@@ -274,6 +274,11 @@ function openStore(file, { readOnly = false, mustExist = false } = {}) {
       q(`UPDATE delivery SET status = ?, next_at = ?, error = ? WHERE mail_id = ? AND subscriber = ?`)
         .run(dead ? 'dead' : 'pending', nextAt, error, mailId, subscriber);
     },
+    /** A handler that asked to see the email again: back to the queue at `nextAt`, the attempt not counted. */
+    later(mailId, subscriber, { nextAt, location = null }) {
+      q(`UPDATE delivery SET status = 'pending', next_at = ?, attempts = max(attempts - 1, 0), error = NULL, location = ?
+         WHERE mail_id = ? AND subscriber = ? AND status = 'running'`).run(nextAt, location, mailId, subscriber);
+    },
     /** A running delivery the mailroom stopped (it is closing): back to the queue, the attempt not counted. */
     requeue(mailId, subscriber, now) {
       return Number(q(`UPDATE delivery SET status = 'pending', next_at = ?, attempts = max(attempts - 1, 0), error = 'stopped: the mailroom closed while the handler ran'

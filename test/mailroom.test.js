@@ -314,6 +314,40 @@ test('a failing handler is retried with growing waits, then dead, with onDead on
   assert.throws(() => room.retry(id('report-1'), 'nobody'), /not subscribed/);
 });
 
+test('a handler can ask for the email again later: no attempt spent, pending until then, and a time that is not one fails', async () => {
+  const { room, advance, errors } = setup({ mails: [BILL], retry: { delays: [60e3] } });
+  const seen = [];
+  room.subscribe({
+    name: 'ledger',
+    match: { from: '@power.example' },
+    handle: async (m, ctx) => {
+      seen.push(ctx.attempt);
+      if (seen.length === 1) return { where: 'waiting for the payment', later: new Date(T0 + 3600e3) };
+      if (seen.length === 2) return { later: 0 };   // already past: a second from now
+      if (seen.length === 3) return { later: 'soon' };
+      return 'ledger #7';
+    },
+  });
+  await room.tick(); await room.drain();
+  let d = cat0(room).deliveries[0];
+  assert.equal(d.status, 'pending');
+  assert.equal(d.location, 'waiting for the payment');
+  assert.equal(d.nextAt, new Date(T0 + 3600e3).toISOString());
+  assert.equal(d.attempts, 0);
+  advance(59 * 60e3); await room.tick(); await room.drain();
+  assert.equal(seen.length, 1, 'not before the time it asked for');
+  advance(60e3); await room.tick(); await room.drain();
+  assert.equal(seen.length, 2);
+  advance(1000); await room.tick(); await room.drain();
+  assert.equal(seen.length, 3);
+  assert.match(errors.find((e) => e.stage === 'deliver').msg, /later: "soon", which is not a time/);
+  advance(60e3); await room.tick(); await room.drain();
+  assert.deepEqual(seen, [1, 1, 1, 2], 'later spends no attempt; the failure does');
+  d = cat0(room).deliveries[0];
+  assert.equal(d.status, 'done');
+  assert.equal(d.location, 'ledger #7');
+});
+
 test('a handler that brings the process down uses up its attempts too: dead after the last, with onDead', async () => {
   const dir = tmpDir();
   const file = path.join(dir, 'm.db');

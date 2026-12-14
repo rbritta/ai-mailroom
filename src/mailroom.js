@@ -247,20 +247,33 @@ function createMailroom(options = {}) {
 
   // ── deliveries ──────────────────────────────────────────────────────────────
 
-  /** What a handler returned: { where, file }, a string (where), or nothing. */
+  /**
+   * When a handler asked to see the email again (`later`: a Date, an ISO time or
+   * epoch ms), in ms; null when it did not. A time that is not one throws: the
+   * delivery fails, so the mistake is seen and retried instead of lost.
+   */
+  function laterOf(out, sub) {
+    if (!out || typeof out !== 'object' || out.later === undefined || out.later === null) return null;
+    const v = out.later;
+    const t = v instanceof Date ? v.getTime() : typeof v === 'number' ? v : typeof v === 'string' ? Date.parse(v) : NaN;
+    if (!Number.isFinite(t)) throw new Error(`${sub.name}: the handler returned later: ${JSON.stringify(v)}, which is not a time (a Date, an ISO time or epoch ms)`);
+    return t;
+  }
+
+  /** What a handler returned: { where, file, later }, a string (where), or nothing. */
   function readResult(out, sub, mailbox) {
     let where = null;
     let file = fileFor(sub.file, mailbox);
     if (typeof out === 'string') where = out;
     else if (out && typeof out === 'object') {
-      const unknown = Object.keys(out).filter((k) => k !== 'where' && k !== 'file');
-      if (unknown.length) once(`result:${sub.name}:${unknown.join(',')}`, new Error(`the handler returned ${unknown.join(', ')}, which the mailroom does not read; return { where, file }`), { stage: 'deliver', subscriber: sub.name });
+      const unknown = Object.keys(out).filter((k) => k !== 'where' && k !== 'file' && k !== 'later');
+      if (unknown.length) once(`result:${sub.name}:${unknown.join(',')}`, new Error(`the handler returned ${unknown.join(', ')}, which the mailroom does not read; return { where, file, later }`), { stage: 'deliver', subscriber: sub.name });
       if (out.where !== undefined && out.where !== null) where = String(out.where);
       if (out.file !== undefined) {
         try { checkFiling(out.file, `${sub.name}: the handler's file`); file = out.file; } catch (e) { report(e, { stage: 'deliver', subscriber: sub.name }); }
       }
     } else if (out !== undefined && out !== null) {
-      report(new Error(`the handler returned ${typeof out}; return { where, file }, a string or nothing`), { stage: 'deliver', subscriber: sub.name });
+      report(new Error(`the handler returned ${typeof out}; return { where, file, later }, a string or nothing`), { stage: 'deliver', subscriber: sub.name });
     }
     return { where, file };
   }
@@ -289,7 +302,15 @@ function createMailroom(options = {}) {
     try {
       const out = await runHandler(sub, row, d, attempt);
       if (closed || !owns()) return;
+      const later = laterOf(out, sub);
       const { where, file } = readResult(out, sub, row.mailbox);
+      if (later !== null) {
+        // the same email again then, the attempt not counted; a time already past is a second from now
+        const at = Math.max(later, now() + 1000);
+        st.later(d.mail_id, sub.name, { nextAt: at, location: where });
+        say.info(`[ai-mailroom] ${sub.name} later (${new Date(at).toISOString()}): ${row.subject}${where ? ` -> ${where}` : ''}`);
+        return;
+      }
       st.done(d.mail_id, sub.name, { location: where, file }, now());
       say.info(`[ai-mailroom] ${sub.name} done: ${row.subject}${where ? ` -> ${where}` : ''}`);
     } catch (e) {

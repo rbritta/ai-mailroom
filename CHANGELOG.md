@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Added
 
+- A handler can return `later` (a time) to get the same email again then, without spending an attempt: the delivery waits, pending, with its `where`.
 - [Connecting Outlook.com and Gmail](docs/connect-mailboxes.md): the app registration in each console, step by step and dated, a first Gmail login and a `getToken` with no dependencies.
 
 ## [0.1.0] - 2026-12-14

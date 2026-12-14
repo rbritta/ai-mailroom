@@ -115,6 +115,7 @@ const ledger: Subscriber = {
     if (signal.aborted || attempt > 3) return null;
     const pdf = (await mail.attachments()).find((a) => a.name.endsWith('.pdf'));
     if (!pdf) return { where: 'nothing to read', file: false };
+    if (pdf.size === 0) return { where: 'the PDF is not ready', later: new Date(Date.parse(mail.receivedAt) + 3600e3) };
     const row = await saveToLedger(mail, pdf.content);
     const filing: Filing = mail.mailbox === 'gmail' ? { folder: 'Bills', read: true } : { categories: ['Paid'], read: true };
     return mail.matchedBy === 'ai' ? `ledger row ${row} (${mail.sourceId})` : { where: `ledger row ${row}`, file: filing };
