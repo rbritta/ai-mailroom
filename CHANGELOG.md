@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-14
+
 ### Fixed
 
 - On Node 22.13, a windows-1252 (or latin1) body read by `imapSource` came out as plain latin1 (`\x93` for a quote, `\x80` for the euro sign): it is decoded by hand now.
