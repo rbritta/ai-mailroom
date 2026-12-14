@@ -23,7 +23,7 @@
 
 const { rowToMail, isoDate, openStore } = require('./store');
 const { readOptions, logSinks, checkSubscriber, checkFiling, fileFor, DEFAULT_DELAYS } = require('./options');
-const { holdStore } = require('./lock');
+const { holdStore, refuseOpen } = require('./lock');
 const { createSorter } = require('./sort');
 const { createReader } = require('./reading');
 const { createFiling } = require('./filing');
@@ -40,8 +40,9 @@ function createMailroom(options = {}) {
   } = readOptions(options);
   const { say, problem } = logSinks(log);
 
-  const st = openStore(store);
   const ownsStore = typeof store === 'string';
+  if (ownsStore) refuseOpen(store);
+  const st = openStore(store);
   const lock = holdStore(st, {
     ownsStore,
     warn: (m) => say.warn(m),
