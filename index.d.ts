@@ -105,6 +105,9 @@ export interface RuleFields {
  */
 export type HandlerResult = void | null | undefined | string | { where?: string | null; file?: Filing; later?: Date | string | number | null };
 
+/** A temporary subscriber that retired: `done` (`once`, and one email was done) or `expired` (past its `until`). */
+export interface Retired { name: string; reason: 'done' | 'expired'; until: string; at: string }
+
 export interface Subscriber {
   name: string;
   /** Rules that give the email to this subscriber without asking a model. */
@@ -117,6 +120,15 @@ export interface Subscriber {
   file?: Filing | Record<string, Filing>;
   /** How long one handler call may run, in ms (0: no limit). Default: the mailroom's. */
   timeoutMs?: number;
+  /**
+   * A temporary subscriber: it takes the email received before this date and then retires. Write a fixed
+   * date, not "30 days from now": the same one on every start keeps it retired, another starts it again.
+   */
+  until?: string | Date;
+  /** With `until`: retires as soon as one email is done, without waiting for the date. */
+  once?: boolean;
+  /** With `until`: called when it retires. If it throws, or the process stops first, it is called again. */
+  onRetire?(retired: Retired, context: { signal: AbortSignal }): unknown;
   handle(mail: Mail, context: { signal: AbortSignal; attempt: number }): HandlerResult | Promise<HandlerResult>;
 }
 
@@ -168,7 +180,7 @@ export interface Source {
 }
 
 export interface ErrorContext {
-  stage: 'ingest' | 'list' | 'sweep' | 'match' | 'triage' | 'triage-scope' | 'triage-park' | 'deliver' | 'deliver-loop' | 'onDead' | 'orphan' | 'file' | 'file-check' | 'replay' | 'lock' | 'close' | string;
+  stage: 'ingest' | 'list' | 'sweep' | 'match' | 'triage' | 'triage-scope' | 'triage-park' | 'deliver' | 'deliver-loop' | 'onDead' | 'onRetire' | 'orphan' | 'file' | 'file-check' | 'replay' | 'lock' | 'close' | string;
   mailbox?: string;
   subscriber?: string;
   mailId?: string;
@@ -284,6 +296,8 @@ export interface MailboxStatus {
 export interface Status extends Counts {
   mailboxes: Record<string, MailboxStatus>;
   subscribers: string[];
+  /** Temporary subscribers that retired. */
+  retired: Retired[];
   /** Subscribers with deliveries waiting but no longer subscribed. */
   orphans: string[];
 }

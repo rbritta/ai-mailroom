@@ -15,7 +15,7 @@ const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
 const RESERVED = new Set(['folder', 'categories', 'read']);   // a filing's own fields: not mailbox names, so `file` can be keyed by mailbox
 const OPTIONS = new Set(['sources', 'store', 'triage', 'triageScope', 'triageTimeoutMs', 'listTimeoutMs', 'retry', 'startFrom',
   'maxPerTick', 'overlapMs', 'timeoutMs', 'onDead', 'onError', 'log', 'now']);
-const SUB_KEYS = new Set(['name', 'handle', 'match', 'interest', 'mailboxes', 'file', 'timeoutMs']);
+const SUB_KEYS = new Set(['name', 'handle', 'match', 'interest', 'mailboxes', 'file', 'timeoutMs', 'until', 'once', 'onRetire']);
 const FILE_KEYS = new Set(['folder', 'categories', 'read']);
 
 /** Throws unless `f` is a filing: false, or { folder, categories, read }. */
@@ -138,6 +138,10 @@ function checkSubscriber(sub, { boxes, triage, subscribers }) {
     }
   } else checkFiling(sub.file, `${where}.file`);
   if (sub.timeoutMs !== undefined && !isMs(sub.timeoutMs)) throw new Error(`${where}: timeoutMs must be 0 (no limit) or more ms`);
+  if (sub.until !== undefined) isoDate(sub.until, `${where}.until`);
+  if (sub.once !== undefined && typeof sub.once !== 'boolean') throw new Error(`${where}: once must be true or false`);
+  if (sub.onRetire !== undefined && typeof sub.onRetire !== 'function') throw new Error(`${where}: onRetire must be a function`);
+  if (sub.until === undefined && (sub.once || sub.onRetire)) throw new Error(`${where}: once and onRetire are for a temporary subscriber: give it until, a date`);
 }
 
 /** The mailboxes a subscriber takes email from: its `mailboxes`, or null for all. */

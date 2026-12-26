@@ -39,7 +39,8 @@ function createSorter({ triage, triageScope, triageTimeoutMs, shutdown, once, re
   return async function sort(mails, subs) {
     const decided = new Map();
     const takes = new Map(subs.map((s) => [s.name, mailboxesFor(s)]));
-    const takesFrom = (s, m) => { const only = takes.get(s.name); return !only || only.has(m.mailbox); };
+    // a temporary subscriber takes only what was received before its `until`
+    const takesFrom = (s, m) => { const only = takes.get(s.name); return (!only || only.has(m.mailbox)) && !(s.until && m.receivedAt >= s.until); };
     for (const m of mails) {
       const rule = [];
       for (const s of subs) {

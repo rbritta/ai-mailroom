@@ -51,6 +51,17 @@ async function quickStart(): Promise<void> {
 }
 void quickStart;
 
+// README: temporary subscribers
+const photoExport: Subscriber = {
+  name: 'photo-export',
+  match: { from: 'no-reply@photos.example', subject: 'export is ready' },
+  until: '2027-01-26',
+  once: true,
+  async handle(mail) { await notify(`Download it: ${mail.webLink}`); },
+  onRetire: ({ reason }) => { if (reason === 'expired') notify('The export never came.'); },
+};
+void photoExport;
+
 // README: run once, from cron
 declare const monthlyReport: Subscriber;
 async function main(): Promise<void> {

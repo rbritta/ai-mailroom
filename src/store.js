@@ -11,7 +11,7 @@
  *             between two listings is not sorted twice (pruned as it ages)
  *   held      the ids the AI triage could not sort yet, with their time and
  *             the number of tries: held first, parked later
- *   meta      the cursor of each mailbox, the lock and small counters
+ *   meta      the cursor of each mailbox, the lock, who retired and small counters
  *
  * An email's id is '<mailbox>:<the id its source gave>'. Of email nobody
  * wanted, only the id and the time stay, and only for minutes; of email the
@@ -168,6 +168,12 @@ function openStore(file, { readOnly = false, mustExist = false } = {}) {
       return out;
     },
 
+    /** The temporary subscribers that retired: [{ name, reason, until, at }]. */
+    retired: () => q(`SELECT key, value FROM meta WHERE key LIKE 'retired:%' ORDER BY key`).all().map((r) => {
+      const { reason, until, at } = JSON.parse(r.value);
+      return { name: r.key.slice(8), reason, until, at };
+    }),
+
     /**
      * One mailroom per store. The lock names the process that holds it, and
      * that process writes a heartbeat into it every minute. A lock is taken
@@ -269,6 +275,14 @@ function openStore(file, { readOnly = false, mustExist = false } = {}) {
     done(mailId, subscriber, { location = null, file = undefined }, now) {
       q(`UPDATE delivery SET status = 'done', done_at = ?, error = NULL, location = ?, file_json = ? WHERE mail_id = ? AND subscriber = ?`)
         .run(now, location, file === undefined ? null : JSON.stringify(file), mailId, subscriber);
+    },
+    /** The last delivery of a subscriber that retires with it: done, what else it had waiting dismissed, and the retirement written, all or nothing. */
+    doneAndRetire(mailId, subscriber, result, now, { key, rec }) {
+      tx(() => {
+        store.done(mailId, subscriber, result, now);
+        q(`UPDATE delivery SET status = 'dismissed', done_at = ? WHERE subscriber = ? AND status = 'pending'`).run(now, subscriber);
+        store.setMeta(key, rec);
+      });
     },
     failed(mailId, subscriber, { error, nextAt, dead }) {
       q(`UPDATE delivery SET status = ?, next_at = ?, error = ? WHERE mail_id = ? AND subscriber = ?`)

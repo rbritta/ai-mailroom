@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
+### Added
+
+- Temporary subscribers, for an email you expect once or for a while: `until` (a date) makes a subscriber take only the email received before it and then retire; `once` retires it as soon as one email is done; `onRetire({ name, reason, until, at })` is told which of the two it was. The retirement is kept in the store, so a restart does not bring the subscriber back, and another `until` starts it again. It does not expire while a mailbox it takes cannot be read, or while it has a delivery waiting. `status().retired` lists them.
+
 ## [0.3.1] - 2026-12-14
 
 ### Fixed

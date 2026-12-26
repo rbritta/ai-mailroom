@@ -48,7 +48,7 @@ the mailboxes
 Node 22.13 or later (for `node:sqlite` without a flag). No runtime dependencies; pin a release tag or a commit for repeatable installs.
 
 ```sh
-npm install github:rbritta/ai-mailroom#v0.3.1
+npm install github:rbritta/ai-mailroom#v0.4.0
 ```
 
 ## Quick start
@@ -251,6 +251,26 @@ It returns `{ where, file, later }` (all optional), a string (taken as `where`) 
 - **A crash mid-run** puts the delivery back in the queue on the next start, counting the attempt.
 - **Run twice, no harm.** A handler runs once per email and subscriber when all goes well, and again after a failure, a crash, a retry or a `close()` that stopped it: check whether the file or the row already exists before writing it.
 
+### Temporary subscribers
+
+For an email you expect once, such as "your export is ready" some day in the next month:
+
+```js
+room.subscribe({
+  name: 'photo-export',
+  match: { from: 'no-reply@photos.example', subject: 'export is ready' },
+  until: '2027-01-26',   // takes email received before this, then retires
+  once: true,            // or as soon as one email is done
+  async handle(mail) { await notify(`Download it: ${mail.webLink}`); },
+  onRetire: ({ reason }) => { if (reason === 'expired') notify('The export never came.'); },
+});
+```
+
+- **It retires for good.** The store keeps the retirement, so the code may stay where it is: subscribed again on the next start, it does nothing. Write a fixed date, not "30 days from now", which would be a new one on every start; another `until` starts it again.
+- **It does not expire early**: only once every mailbox it takes has been read past `until` (plus `overlapMs`), with none of its deliveries waiting. A mailbox that is down on the last day holds it.
+- With `once`, other email it had waiting is dismissed. A dead delivery is not a done one: it goes on listening.
+- `onRetire` is called again if it throws or the process stops before it ends. `status().retired` lists who retired, why and when.
+
 ## Filing
 
 Once all deliveries of an email are done (or dismissed), it is filed in its mailbox by the first subscriber, in subscription order, that names a filing:
@@ -283,7 +303,7 @@ Newest first. `text` finds each of its words in the sender, the subject, the pre
 
 | Call | What |
 | --- | --- |
-| `room.status()` | Mails, filed mails and `fileFailed`, deliveries by subscriber and status, unsorted email by state, each mailbox's cursor, last error and `late` (email that showed up after its time, caught by the overlap or the hourly look back: if it grows, raise `overlapMs`), the subscribers, and `orphans`: names with deliveries waiting but no subscriber (renamed or removed), reported once. |
+| `room.status()` | Mails, filed mails and `fileFailed`, deliveries by subscriber and status, unsorted email by state, each mailbox's cursor, last error and `late` (email that showed up after its time, caught by the overlap or the hourly look back: if it grows, raise `overlapMs`), the subscribers, `retired` (the temporary ones that ended), and `orphans`: names with deliveries waiting but no subscriber (renamed or removed), reported once. |
 | `room.unsorted()` | Email the triage could not sort yet: id, mailbox, time, folder, state (`held`, `parked`, `gave-up`), tries, error. |
 | `room.retry(mailId, subscriber, { force })` | Puts a dead, dismissed or pending delivery back in the queue now, attempts reset; a done one only with `force`. |
 | `room.dismiss(mailId, subscriber)` | Gives a delivery up for good, so the email can be filed. The way to clear an orphan. |
@@ -404,7 +424,7 @@ const sources = {
 | Call | What |
 | --- | --- |
 | `createMailroom(options)` | `sources` (`{ name: source }`), `store` (a file path, `':memory:'` or an open store), `triage`, `triageScope`, `triageTimeoutMs` (5 min), `listTimeoutMs` (10 min), `retry: { delays, maxAttempts }`, `startFrom`, `maxPerTick` (500), `overlapMs` (10 min), `timeoutMs` (15 min), `onDead({ subscriber, mail, error, attempts })`, `onError(error, { stage, mailbox, subscriber, mailId, ... })`, `log` (`{ info, warn }` or `false`), `now`. Every option is checked here, an unknown one included, not on the first tick. |
-| `room.subscribe({ name, match, interest, mailboxes, handle, file, timeoutMs })` | Adds a subscriber; returns a function that removes that subscriber (and says whether it did). An `interest` needs a `triage` on the mailroom. |
+| `room.subscribe({ name, match, interest, mailboxes, handle, file, timeoutMs, until, once, onRetire })` | Adds a subscriber ([temporary](#temporary-subscribers) with `until`); returns a function that removes that subscriber (and says whether it did). An `interest` needs a `triage` on the mailroom. |
 | `room.tick()` | One round. Resolves with `{ listed, entered }` (and `held`, `late`, `first`, `idle`, `error` when they apply) once the listing and the sorting are done, without waiting for the deliveries or the filing. With no subscribers it reads nothing. |
 | `room.start({ everyMs, keepAlive })` / `room.stop()` | Ticks now and every `everyMs` (5 minutes). The timer keeps the process alive unless `keepAlive` is `false`. |
 | `room.drain()` | Waits until no tick, delivery or filing is running. |

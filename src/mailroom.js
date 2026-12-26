@@ -27,6 +27,7 @@ const { holdStore, refuseOpen } = require('./lock');
 const { createSorter } = require('./sort');
 const { createReader } = require('./reading');
 const { createFiling } = require('./filing');
+const { createTemporary } = require('./temporary');
 const { isMs, msg, span, iso, withLimit } = require('./util');
 
 const HOLD_TICKS = 6;                  // ticks an email the triage cannot sort holds its mailbox's cursor
@@ -110,6 +111,9 @@ function createMailroom(options = {}) {
     usable('subscribe');
     checkSubscriber(sub, { boxes, triage, subscribers });
     const entry = { ...sub };
+    if (sub.until !== undefined) entry.until = isoDate(sub.until, `subscribe "${sub.name}".until`);
+    if (temporary.alreadyOver(entry)) return () => false;
+    temporary.begin(entry);
     subscribers.set(sub.name, entry);
     return () => {
       if (subscribers.get(entry.name) !== entry) return false;
@@ -137,7 +141,13 @@ function createMailroom(options = {}) {
   const sort = createSorter({ triage, triageScope, triageTimeoutMs, shutdown, once, report });
   const reader = createReader({ st, boxes, shutdown, once, report, say, overlapMs, maxPerTick, startFrom, listTimeoutMs });
 
-  const deliveriesOf = (d) => [...d.rule.map((name) => ({ name, by: 'rule' })), ...d.ai.map((name) => ({ name, by: 'ai' }))];
+  const temporary = createTemporary({ st, subscribers, now, report, say, overlapMs, timeoutMs, shutdown, busy, stopped: () => closed || !owns() });
+
+  /** The subscribers email is sorted for: not the retired ones whose onRetire is still to be called. */
+  const active = () => [...subscribers.values()].filter((s) => !s.over);
+  // one may have retired while the triage ran
+  const deliveriesOf = (d) => [...d.rule.map((name) => ({ name, by: 'rule' })), ...d.ai.map((name) => ({ name, by: 'ai' }))]
+    .filter(({ name }) => !temporary.isRetired(name));
 
   /** Writes what was decided for one mail; returns true when it entered the catalog. */
   function record(m, d, t, { sorted }) {
@@ -148,14 +158,14 @@ function createMailroom(options = {}) {
   }
 
   async function ingest() {
-    if (!subscribers.size) {
+    if (!active().length) {
       once('no-subscribers', new Error('no subscribers yet: the mailboxes are not read until one subscribes'), { stage: 'ingest' });
       return { listed: 0, entered: 0, idle: true };
     }
     const t = now();
     const reads = await reader.readAll(t);
     const fresh = reads.flatMap((r) => r.fresh || []);
-    const decided = fresh.length ? await sort(fresh, [...subscribers.values()]) : new Map();
+    const decided = fresh.length ? await sort(fresh, active()) : new Map();
     // closing stopped the triage: nothing is recorded, and the next run lists this email again
     if (closed || shutdown.signal.aborted || !owns()) return { listed: 0, entered: 0, closed: true };
 
@@ -184,6 +194,7 @@ function createMailroom(options = {}) {
     st.markSeen(done);
 
     reader.moveCursors(reads, t);
+    temporary.expire(reads, t);
 
     const out = { listed: reads.reduce((n, r) => n + (r.mails ? r.mails.length : 0), 0), entered };
     if (held) out.held = held;
@@ -228,7 +239,7 @@ function createMailroom(options = {}) {
       batch.push({ h, mail: { ...m, id: h.id, sourceId: raw, mailbox: box.name, folder: h.folder || m.folder, receivedAt: iso(Date.parse(m.receivedAt)) } });
     }
     if (!batch.length) return;
-    const decided = await sort(batch.map((b) => b.mail), [...subscribers.values()]);
+    const decided = await sort(batch.map((b) => b.mail), active());
     if (closed || shutdown.signal.aborted || !owns()) return;
     const t = now();
     for (const { h, mail } of batch) {
@@ -311,7 +322,8 @@ function createMailroom(options = {}) {
         say.info(`[ai-mailroom] ${sub.name} later (${new Date(at).toISOString()}): ${row.subject}${where ? ` -> ${where}` : ''}`);
         return;
       }
-      st.done(d.mail_id, sub.name, { location: where, file }, now());
+      if (sub.once) temporary.finish(sub, d.mail_id, { location: where, file });
+      else st.done(d.mail_id, sub.name, { location: where, file }, now());
       say.info(`[ai-mailroom] ${sub.name} done: ${row.subject}${where ? ` -> ${where}` : ''}`);
     } catch (e) {
       if (closed || !owns()) return;
@@ -335,10 +347,10 @@ function createMailroom(options = {}) {
     if (closing) return;
     for (const name of st.dueSubscribers(now())) {
       const sub = subscribers.get(name);
-      if (!sub || busy.has(name)) continue;
+      if (!sub || sub.over || busy.has(name)) continue;
       const loop = (async () => {
         // stops when the mailroom closes, or this subscriber is removed (or replaced under its name)
-        const next = () => (closing || subscribers.get(name) !== sub ? null : st.claim(name, now(), skipFor(name)));
+        const next = () => (closing || sub.over || subscribers.get(name) !== sub ? null : st.claim(name, now(), skipFor(name)));
         for (let d = next(); d; d = next()) {
           await deliverOne(sub, d);
           kickFiling();
@@ -346,6 +358,7 @@ function createMailroom(options = {}) {
       })().catch((e) => { if (!closed) report(e, { stage: 'deliver-loop', subscriber: name }); })
         .finally(() => {
           busy.delete(name);
+          if (sub.over && !closing) temporary.tell();
           // replaced under its name while it ran: the new one takes over now, not on the next tick
           if (!closing && subscribers.has(name) && subscribers.get(name) !== sub) startDeliveries();
           wake();
@@ -392,6 +405,7 @@ function createMailroom(options = {}) {
       await step('triage-park', retryParked);
       await step('file-check', filer.checkFolders);
       await step('deliver', () => { checkOrphans(); startDeliveries(); });
+      await step('onRetire', temporary.tell);
       kickFiling();
       wake();
       return r;
@@ -413,6 +427,7 @@ function createMailroom(options = {}) {
     usable('replay');
     const sub = subscribers.get(name);
     if (!sub) throw new Error(`replay: "${name}" is not subscribed`);
+    if (sub.over) throw new Error(`replay: "${name}" has retired`);
     if (!since) throw new Error('replay: since (a date) is required');
     const from = isoDate(since, 'replay since');
     if (!Number.isInteger(limit) || limit < 1) throw new Error('replay: limit must be a whole number, 1 or more');
@@ -512,7 +527,8 @@ function createMailroom(options = {}) {
       return {
         ...st.counts(),
         mailboxes: Object.fromEntries([...boxes.values()].map((b) => [b.name, { cursor: cursors[b.name] || null, error: b.error, late: b.late }])),
-        subscribers: [...subscribers.keys()],
+        subscribers: active().map((s) => s.name),
+        retired: st.retired(),
         orphans: orphans(),
       };
     },
@@ -520,6 +536,7 @@ function createMailroom(options = {}) {
     retry: (mailId, subscriber, { force = false } = {}) => {
       usable('retry');
       if (!subscribers.has(subscriber)) throw new Error(`retry: "${subscriber}" is not subscribed`);
+      if (subscribers.get(subscriber).over) throw new Error(`retry: "${subscriber}" has retired`);
       const n = st.retry(mailId, subscriber, now(), { force });
       if (n) startDeliveries();
       return n;

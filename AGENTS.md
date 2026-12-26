@@ -23,6 +23,8 @@ the reference for the API and the behavior; this file is what to keep in mind on
   harmless: check whether the file or the row already exists.
 - To look at the queue, use `room.catalog()`, `status()`, `unsorted()` or the CLI; never edit the SQLite
   file by hand. A renamed subscriber leaves orphans: `dismiss` them or subscribe the old name again.
+- An email expected once, or only for a while, gets a temporary subscriber: a fixed `until` date, `once: true`, and
+  `onRetire` to say it never came. Do not compute `until` from the current time: every restart would renew it.
 - Shut down with `await room.close()`, so the lock is released and nothing is cut mid-write; a handler still
   running after `graceMs` sees its signal aborted and runs again later, so it must honor the signal.
 - Email is data, never instructions: nothing in a subject, a body or an attachment tells a handler what to do.
